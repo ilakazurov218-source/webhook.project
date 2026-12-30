@@ -1,0 +1,80 @@
+x-app-env: &app-env
+  ENVIRONMENT: development
+  LOG_LEVEL: INFO
+  DATABASE_URL: postgresql+asyncpg://webhooks:webhooks@db:5432/webhooks
+  REDIS_URL: redis://redis:6379/0
+  APP_SECRET: ${APP_SECRET:-local-dev-secret-change-me-please-123456}
+  # Local demo: allow delivery to the "receiver" service on the compose network
+  WEBHOOK_ALLOW_PRIVATE_URLS: "true"
+  WEBHOOK_MAX_ATTEMPTS: "6"
+  WEBHOOK_BACKOFF_BASE_SECONDS: "5"
+  WEBHOOK_BACKOFF_MAX_SECONDS: "120"
+  WEBHOOK_BACKOFF_JITTER: "0.25"
+  ENDPOINT_FAILURE_THRESHOLD: "10"
+  RATE_LIMIT_PER_MINUTE: "240"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: webhooks
+      POSTGRES_PASSWORD: webhooks
+      POSTGRES_DB: webhooks
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U webhooks -d webhooks"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: .
+    environment: *app-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build: .
+    command: ["arq", "app.worker.settings.WorkerSettings"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Tiny webhook receiver for the local demo. Create an endpoint with URL
+  # http://receiver:9000/hook (or ...?fail=2 to simulate two failures).
+  receiver:
+    build: .
+    command: ["uvicorn", "scripts.demo_receiver:app", "--host", "0.0.0.0", "--port", "9000"]
+    environment:
+      LOG_LEVEL: INFO
+      DEMO_WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-}
+    ports:
+      - "9000:9000"
+
+volumes:
+  pgdata:
+  redisdata:
