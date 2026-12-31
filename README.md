@@ -1,6 +1,6 @@
 # Hookstream
 
-[![CI](https://github.com/YOUR_GITHUB_USERNAME/hookstream/actions/workflows/ci.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/hookstream/actions/workflows/ci.yml)
+[![CI](https://github.com/ilakazurov218-source/webhook.project/actions/workflows/ci.yml/badge.svg)](https://github.com/ilakazurov218-source/webhook.project/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 
 Платформа доставки исходящих вебхуков (в духе Svix / Stripe Webhooks): клиенты публикуют события, платформа асинхронно доставляет их на зарегистрированные HTTP-эндпоинты с HMAC-подписью, ретраями, историей попыток, replay и автоматическим отключением «упавших» получателей.
@@ -243,7 +243,7 @@ ruff check app tests scripts alembic
 
 Тесты не требуют PostgreSQL/Docker: БД — SQLite (aiosqlite) в tmp-файле, Redis — fakeredis, HTTP-отправка — httpx `MockTransport`, очередь — фейк. Покрыты подпись/шифрование, SSRF-валидация, бэкофф, матчинг паттернов, auth/CRUD/валидация API, идемпотентность, replay, полный цикл доставки (успех, ошибки, таймауты, исчерпание попыток, авто-отключение, локи) и sweeper.
 
-CI (`.github/workflows/ci.yml`) на каждый push/PR в `main` запускает `ruff check` и `pytest` на Python 3.11. После публикации репозитория на GitHub замените `YOUR_GITHUB_USERNAME` в ссылке бейджа в начале README на свой логин.
+CI (`.github/workflows/ci.yml`) на каждый push/PR в `main` запускает `ruff check` и `pytest` на Python 3.11; статус виден по бейджу CI в начале README.
 
 ## Деплой на Render (Blueprint)
 
