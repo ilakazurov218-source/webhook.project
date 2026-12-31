@@ -278,6 +278,62 @@ async def test_redirect_is_treated_as_failure_and_not_followed(db, settings_fact
     assert delivery.last_error == "http_302"
 
 
+async def test_hostname_destination_is_pinned_to_validated_ip(db, settings_factory, monkeypatch):
+    import socket
+
+    settings = settings_factory(
+        webhook_allow_private_urls=False, webhook_max_attempts=3, webhook_backoff_jitter=0.0
+    )
+    seed = await seed_event(
+        db.sessionmaker, settings, url="https://hooks.example.com/v1/hook?x=1"
+    )
+
+    def fake_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, text="ok")
+
+    result, _ = await run(db, settings, seed.delivery_ids[0], handler)
+    assert result == "succeeded"
+    assert len(requests) == 1
+    request = requests[0]
+    assert str(request.url) == "https://93.184.216.34/v1/hook?x=1"
+    assert request.headers["host"] == "hooks.example.com"
+    assert request.extensions.get("sni_hostname") == "hooks.example.com"
+
+
+async def test_hostname_resolving_to_private_ip_is_blocked(db, settings_factory, monkeypatch):
+    import socket
+
+    settings = settings_factory(
+        webhook_allow_private_urls=False, webhook_max_attempts=3, webhook_backoff_jitter=0.0
+    )
+    seed = await seed_event(db.sessionmaker, settings, url="https://rebind.example.com/hook")
+
+    def fake_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.7", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, text="should not happen")
+
+    result, _ = await run(db, settings, seed.delivery_ids[0], handler)
+    assert result == "retrying"
+    assert sent == []
+    delivery = await load_delivery(db.sessionmaker, seed.delivery_ids[0])
+    attempt = delivery.attempts[0]
+    assert attempt.response_status is None
+    assert attempt.error is not None and attempt.error.startswith("blocked_url")
+
+
 async def test_private_destination_blocked_at_send_time(db, settings_factory):
     settings = settings_factory(
         webhook_allow_private_urls=False,

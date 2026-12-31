@@ -50,6 +50,9 @@ services:
         value: "6"
       - key: RATE_LIMIT_PER_MINUTE
         value: "120"
+      # Public demo: keep Swagger UI reachable at /docs (off by default in production)
+      - key: EXPOSE_DOCS
+        value: "true"
 
   # Production alternative (requires a paid instance type on Render):
   # - type: worker

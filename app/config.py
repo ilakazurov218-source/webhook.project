@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     endpoint_failure_threshold: int = 20
     delivery_lock_ttl_seconds: int = 90
 
+    # Swagger UI / OpenAPI are always off in production unless explicitly enabled.
+    expose_docs: bool = False
+    # Global request body limit (0 disables the check); JSON overhead fits comfortably.
+    max_request_body_bytes: int = 1_048_576
+
     rate_limit_per_minute: int = 120
 
     queue_name: str = "arq:queue"
@@ -72,6 +77,8 @@ class Settings(BaseSettings):
             raise ValueError("WEBHOOK_MAX_ATTEMPTS must be >= 1")
         if self.endpoint_failure_threshold < 1:
             raise ValueError("ENDPOINT_FAILURE_THRESHOLD must be >= 1")
+        if self.max_request_body_bytes < 0:
+            raise ValueError("MAX_REQUEST_BODY_BYTES must be >= 0")
 
         if self.environment.lower() == "production" and (
             len(self.app_secret) < 16 or self.app_secret in WEAK_SECRETS

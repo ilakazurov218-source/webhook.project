@@ -13,7 +13,11 @@ from app.api.routes import account, deliveries, endpoints, events
 from app.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import setup_logging
-from app.core.middleware import RequestContextMiddleware
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.db import session as db_session
 from app.worker.embedded import EmbeddedWorker
 
@@ -56,6 +60,7 @@ def create_app() -> FastAPI:
             await db_session.engine.dispose()
             logger.info("api stopped")
 
+    docs_enabled = settings.expose_docs or not settings.is_production
     app = FastAPI(
         title=settings.app_name,
         version=__version__,
@@ -66,7 +71,13 @@ def create_app() -> FastAPI:
         ),
         lifespan=lifespan,
         openapi_tags=OPENAPI_TAGS,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
+    # add_middleware wraps previously added middleware, so the last one is outermost.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=settings.is_production)
     app.add_middleware(RequestContextMiddleware)
     register_exception_handlers(app)
 

@@ -15,7 +15,7 @@
 - **Доставка**: фоновая через ARQ-воркер, HMAC-SHA256 подпись (`X-Webhook-Signature: v1,<hex>`), экспоненциальный бэкофф с jitter, `Retry-After`-независимый `next_attempt_at`, Redis-локи от двойной отправки, полная история попыток (код ответа, тело ответа до 2 КБ, ошибка, длительность).
 - **Надёжность**: sweeper (cron каждые 30 с) переотправляет «зависшие»/потерянные доставки и переводит в `failed` доставки для отключённых эндпоинтов; авто-отключение эндпоинта после `ENDPOINT_FAILURE_THRESHOLD` подряд неудачных попыток.
 - **Replay** завершённой доставки — создаёт новую доставку для того же события и эндпоинта.
-- **Безопасность**: SSRF-защита (блокировка loopback/private/link-local/metadata адресов, проверка на каждом DNS-резолве), rate limit на API-ключ через Redis (fail-open), защита секретов в prod, constant-time сравнение подписей и ключей.
+- **Безопасность**: SSRF-защита (блокировка loopback/private/link-local/metadata адресов) с **DNS-pinning** — соединение идёт на проверенный IP, а `Host`/SNI сохраняют исходное имя (защита от DNS rebinding); security-заголовки (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP `frame-ancestors 'none'`, HSTS в production); лимит размера тела запроса `MAX_REQUEST_BODY_BYTES` (`413`); Swagger/ReDoc/OpenAPI отключены в production по умолчанию (`EXPOSE_DOCS=true` включает); rate limit на API-ключ через Redis (fail-open), защита секретов в prod, constant-time сравнение подписей и ключей; в `docker compose` Redis с паролем, порты опубликованы только на `127.0.0.1`.
 - **Наблюдаемость**: JSON-логи, `X-Request-ID` в каждом ответе, `/healthz` и `/readyz` (проверка БД и Redis).
 - **Деплой**: `docker-compose.yml` с PostgreSQL, Redis, API, воркером и демо-приёмником; `render.yaml` Blueprint для бесплатного деплоя с встроенным воркером (`EMBEDDED_WORKER=true`).
 
@@ -61,7 +61,9 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Поднимутся: `db` (PostgreSQL 16), `redis`, `api` (http://localhost:8000, миграции применяются при старте), `worker` и `receiver` (демо-приёмник на http://localhost:9000). Документация API: http://localhost:8000/docs, спецификация: http://localhost:8000/openapi.json.
+Поднимутся: `db` (PostgreSQL 16), `redis`, `api` (http://localhost:8000, миграции применяются при старте), `worker` и `receiver` (демо-приёмник на http://localhost:9000). В dev-окружении документация API доступна на http://localhost:8000/docs, спецификация: http://localhost:8000/openapi.json (в production выключены, пока не задано `EXPOSE_DOCS=true`).
+
+Redis в compose защищён паролем `REDIS_PASSWORD` (по умолчанию `local-dev-redis-pass`, переопределяется в `.env`); порты всех сервисов привязаны к `127.0.0.1`.
 
 Создайте тенанта и получите API-ключ:
 
@@ -216,6 +218,8 @@ ok = verify_signature(
 | `ENDPOINT_FAILURE_THRESHOLD` | `20` | Неудачных попыток подряд до авто-отключения эндпоинта |
 | `DELIVERY_LOCK_TTL_SECONDS` | `90` | TTL лока доставки |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Лимит запросов на API-ключ в минуту (`0` — выкл.) |
+| `MAX_REQUEST_BODY_BYTES` | `1048576` | Максимальный размер тела HTTP-запроса в байтах (иначе `413`; `0` — выкл.) |
+| `EXPOSE_DOCS` | `false` | Показывать `/docs`, `/redoc`, `/openapi.json` в production (в dev/staging всегда включены) |
 | `QUEUE_NAME` | `arq:queue` | Имя очереди ARQ |
 | `WORKER_MAX_JOBS` / `WORKER_JOB_TIMEOUT` | `50` / `60` | Параллелизм и таймаут задач воркера |
 | `SWEEPER_BATCH_SIZE` / `SWEEPER_LOCK_TTL_SECONDS` | `200` / `25` | Размер пачки и TTL лока sweeper |
@@ -237,13 +241,13 @@ python -m app.cli list-tenants
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q          # 69 тестов: юнит + API + воркер/движок доставки на SQLite + FakeRedis
+pytest -q          # 83 теста: юнит + API + воркер/движок доставки на SQLite + FakeRedis
 ruff check app tests scripts alembic
 ```
 
-Тесты не требуют PostgreSQL/Docker: БД — SQLite (aiosqlite) в tmp-файле, Redis — fakeredis, HTTP-отправка — httpx `MockTransport`, очередь — фейк. Покрыты подпись/шифрование, SSRF-валидация, бэкофф, матчинг паттернов, auth/CRUD/валидация API, идемпотентность, replay, полный цикл доставки (успех, ошибки, таймауты, исчерпание попыток, авто-отключение, локи) и sweeper.
+Тесты не требуют PostgreSQL/Docker: БД — SQLite (aiosqlite) в tmp-файле, Redis — fakeredis, HTTP-отправка — httpx `MockTransport`, очередь — фейк. Покрыты подпись/шифрование, SSRF-валидация и DNS-pinning, security-заголовки, лимит тела, бэкофф, матчинг паттернов, auth/CRUD/валидация API, идемпотентность, replay, полный цикл доставки (успех, ошибки, таймауты, исчерпание попыток, авто-отключение, локи) и sweeper.
 
-CI (`.github/workflows/ci.yml`) на каждый push/PR в `main` запускает `ruff check` и `pytest` на Python 3.11; статус виден по бейджу CI в начале README.
+CI (`.github/workflows/ci.yml`) на каждый push/PR в `main` запускает `ruff check`, `pytest` (Python 3.11), аудит зависимостей `pip-audit` и скан Docker-образа через Trivy (HIGH/CRITICAL, только исправимые уязвимости). В репозитории включён Dependabot (`.github/dependabot.yml`) с еженедельными обновлениями pip-, GitHub Actions- и Docker-зависимостей; статус CI виден по бейджу в начале README.
 
 ## Деплой на Render (Blueprint)
 
@@ -265,7 +269,7 @@ app/
   main.py              # create_app(), lifespan (Redis pool, EmbeddedWorker), роутеры
   cli.py               # admin CLI (тенанты и ключи)
   core/                # security (HMAC, Fernet), url_safety (SSRF), backoff, matching, locks,
-                       # errors, logging (JSON), middleware (X-Request-ID)
+                       # errors, logging (JSON), middleware (X-Request-ID, security headers, body limit)
   db/                  # base, models (SQLAlchemy 2.0), session
   schemas/             # Pydantic-схемы API
   services/            # endpoints, events, delivery_processor (движок доставки), sweeper
@@ -281,5 +285,5 @@ Dockerfile, docker-compose.yml, render.yaml, requirements*.txt, pyproject.toml, 
 
 - Один воркер-пул на очередь; при росте нагрузки — партиционирование очередей и отдельные пулы по тенантам.
 - Нет веб-интерфейса и управления ключами через API (только CLI) — можно добавить `/v1/api-keys`.
-- Нет повторной проверки DNS-резолва между валидацией URL и соединением (полноценная защита требует pinning IP в httpx transport).
+- DNS-pinning закрывает rebinding для одного резолва: httpx соединяется с проверенным IP (с сохранением `Host` и SNI), но при смене IP у получателя доставка пойдёт на «старый» проверенный адрес до следующей попытки (новый резолв).
 - Возможные расширения: подписи с несколькими активными секретами при ротации, фильтры по `tags`, dead-letter экспорт, метрики Prometheus, email/webhook-уведомления о падениях эндпоинтов.

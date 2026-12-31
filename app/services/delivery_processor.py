@@ -17,7 +17,7 @@ from app.config import Settings
 from app.core.backoff import compute_backoff_seconds
 from app.core.locks import acquire_lock, release_lock
 from app.core.security import decrypt_secret, sign_payload
-from app.core.url_safety import UrlNotAllowed, ensure_url_allowed_async
+from app.core.url_safety import PinnedTarget, UrlNotAllowed, resolve_pinned_target
 from app.db.models import (
     ACTIVE_STATUSES,
     Delivery,
@@ -89,14 +89,18 @@ def build_delivery_headers(
 async def send_webhook(
     http: httpx.AsyncClient,
     *,
-    url: str,
+    target: PinnedTarget,
     body: bytes,
     headers: dict[str, str],
     settings: Settings,
 ) -> AttemptOutcome:
     started = time.perf_counter()
+    request_headers = {**headers, "Host": target.host_header}
+    extensions = {"sni_hostname": target.sni_hostname} if target.sni_hostname else None
     try:
-        response = await http.post(url, content=body, headers=headers)
+        response = await http.post(
+            target.url, content=body, headers=request_headers, extensions=extensions
+        )
         duration_ms = int((time.perf_counter() - started) * 1000)
         response_body = response.content[: settings.webhook_response_body_limit].decode(
             "utf-8", errors="replace"
@@ -203,18 +207,19 @@ async def process_delivery(
 
         # ---- send phase ----
         blocked_error: str | None = None
+        target: PinnedTarget | None = None
         try:
-            await ensure_url_allowed_async(
+            target = await resolve_pinned_target(
                 destination_url, allow_private=settings.webhook_allow_private_urls
             )
         except UrlNotAllowed as exc:
             blocked_error = f"blocked_url: {exc}"[:500]
 
-        if blocked_error is not None:
-            outcome = AttemptOutcome(error=blocked_error)
+        if blocked_error is not None or target is None:
+            outcome = AttemptOutcome(error=blocked_error or "blocked_url")
         else:
             outcome = await send_webhook(
-                http, url=destination_url, body=body, headers=headers, settings=settings
+                http, target=target, body=body, headers=headers, settings=settings
             )
 
         # ---- write phase ----

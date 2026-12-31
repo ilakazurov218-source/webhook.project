@@ -2,7 +2,7 @@ x-app-env: &app-env
   ENVIRONMENT: development
   LOG_LEVEL: INFO
   DATABASE_URL: postgresql+asyncpg://webhooks:webhooks@db:5432/webhooks
-  REDIS_URL: redis://redis:6379/0
+  REDIS_URL: redis://:${REDIS_PASSWORD:-local-dev-redis-pass}@redis:6379/0
   APP_SECRET: ${APP_SECRET:-local-dev-secret-change-me-please-123456}
   # Local demo: allow delivery to the "receiver" service on the compose network
   WEBHOOK_ALLOW_PRIVATE_URLS: "true"
@@ -23,7 +23,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U webhooks -d webhooks"]
       interval: 5s
@@ -32,13 +32,15 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-local-dev-redis-pass}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-local-dev-redis-pass}
     volumes:
       - redisdata:/data
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -47,7 +49,7 @@ services:
     build: .
     environment: *app-env
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -73,7 +75,7 @@ services:
       LOG_LEVEL: INFO
       DEMO_WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-}
     ports:
-      - "9000:9000"
+      - "127.0.0.1:9000:9000"
 
 volumes:
   pgdata:
