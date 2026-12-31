@@ -1,0 +1,5 @@
+# pip vendors pkg_resources from setuptools 70.3.0 (pip/_vendor/vendor.txt + bom.cdx.json),
+# which Trivy reports as setuptools 70.3.0. The actually installed setuptools is upgraded to
+# the latest release in the Dockerfile (84.2.1+), and CVE-2025-47273 (path traversal in
+# setuptools PackageIndex) does not affect the pkg_resources subset vendored by pip.
+CVE-2025-47273
