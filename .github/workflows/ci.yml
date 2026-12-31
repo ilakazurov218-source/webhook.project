@@ -52,7 +52,34 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: hookstream:ci
-          format: table
+          format: json
+          output: trivy-results.json
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+
+      - name: Report Trivy findings
+        if: always()
+        run: |
+          python - <<'EOF'
+          import json
+          from pathlib import Path
+
+          path = Path("trivy-results.json")
+          if not path.exists():
+              raise SystemExit(0)
+          data = json.loads(path.read_text(encoding="utf-8"))
+          lines = []
+          for result in data.get("Results", []):
+              target = result.get("Target", "?")
+              for vuln in result.get("Vulnerabilities") or []:
+                  lines.append(
+                      f"{vuln.get('Severity')} {vuln.get('VulnerabilityID')} {vuln.get('PkgName')} "
+                      f"{vuln.get('InstalledVersion')} -> {vuln.get('FixedVersion') or '?'} ({target})"
+                  )
+          if lines:
+              summary = "%0A".join(lines[:60])
+              print(f"::error title=Trivy findings ({len(lines)})::{summary}")
+          else:
+              print("No HIGH/CRITICAL fixable vulnerabilities found.")
+          EOF
